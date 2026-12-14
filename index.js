@@ -2,11 +2,19 @@ import { WebSocketServer } from 'ws';
 import { createServer } from 'http';
 
 const PORT = process.env.PORT || 3001;
+const rooms = new Map();
+let totalConnections = 0;
 
 const httpServer = createServer((req, res) => {
   if (req.url === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ status: 'ok', connections: totalConnections }));
+    res.end(
+      JSON.stringify({
+        status: 'ok',
+        connections: totalConnections,
+        rooms: rooms.size,
+      }),
+    );
     return;
   }
   res.writeHead(200);
@@ -14,28 +22,35 @@ const httpServer = createServer((req, res) => {
 });
 
 const wss = new WebSocketServer({ server: httpServer });
-const rooms = new Map();
-let totalConnections = 0;
 
 wss.on('connection', (ws, req) => {
   const url = new URL(req.url ?? '', 'http://x');
-  const room = url.searchParams.get('room') || 'local';
+  const room = (url.searchParams.get('room') || 'LOCAL').trim().toUpperCase();
 
   if (!rooms.has(room)) rooms.set(room, new Set());
-  rooms.get(room).add(ws);
+  const peers = rooms.get(room);
+  peers.add(ws);
   totalConnections++;
 
+  // Notify existing peers in the room that a new socket connected
+  for (const client of peers) {
+    if (client !== ws && client.readyState === 1) {
+      client.send(JSON.stringify({ type: 'peer:connected', room }));
+    }
+  }
+
   ws.on('message', (data) => {
-    for (const client of rooms.get(room)) {
+    const text = data.toString();
+    for (const client of peers) {
       if (client !== ws && client.readyState === 1) {
-        client.send(data.toString());
+        client.send(text);
       }
     }
   });
 
   ws.on('close', () => {
-    rooms.get(room)?.delete(ws);
-    if (rooms.get(room)?.size === 0) rooms.delete(room);
+    peers.delete(ws);
+    if (peers.size === 0) rooms.delete(room);
     totalConnections--;
   });
 });
