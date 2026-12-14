@@ -1,9 +1,21 @@
 import { WebSocketServer } from 'ws';
+import { createServer } from 'http';
 
 const PORT = process.env.PORT || 3001;
-const rooms = new Map(); // roomCode -> Set<WebSocket>
 
-const wss = new WebSocketServer({ port: PORT });
+const httpServer = createServer((req, res) => {
+  if (req.url === '/health') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ status: 'ok', connections: totalConnections }));
+    return;
+  }
+  res.writeHead(200);
+  res.end('doodle server');
+});
+
+const wss = new WebSocketServer({ server: httpServer });
+const rooms = new Map();
+let totalConnections = 0;
 
 wss.on('connection', (ws, req) => {
   const url = new URL(req.url ?? '', 'http://x');
@@ -11,6 +23,7 @@ wss.on('connection', (ws, req) => {
 
   if (!rooms.has(room)) rooms.set(room, new Set());
   rooms.get(room).add(ws);
+  totalConnections++;
 
   ws.on('message', (data) => {
     for (const client of rooms.get(room)) {
@@ -23,7 +36,10 @@ wss.on('connection', (ws, req) => {
   ws.on('close', () => {
     rooms.get(room)?.delete(ws);
     if (rooms.get(room)?.size === 0) rooms.delete(room);
+    totalConnections--;
   });
 });
 
-console.log(`WebSocket server listening on port ${PORT}`);
+httpServer.listen(PORT, '0.0.0.0', () => {
+  console.log(`Listening on port ${PORT}`);
+});
